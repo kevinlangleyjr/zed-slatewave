@@ -1,0 +1,54 @@
+name: Release
+
+# Zed has no token-based publish API. Extensions land in the registry by
+# opening a PR against zed-industries/extensions that bumps this repo's
+# submodule pointer, so the publish step itself stays manual on purpose —
+# automating a PR into someone else's repository on every tag would be
+# noise at best.
+#
+# What this workflow does do is guard the half that's automatable: that the
+# tag and extension.toml agree, and that the theme JSON is well-formed. The
+# registry reads the version out of extension.toml, so a tag that disagrees
+# with it produces a listing whose version can't be traced back to a tag.
+on:
+  push:
+    tags:
+      - '*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to check (e.g. 0.0.3)'
+        required: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: v
+        run: echo "tag=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.v.outputs.tag }}
+
+      - name: Verify extension.toml version matches tag
+        run: |
+          tag="${{ steps.v.outputs.tag }}"
+          ver="$(sed -n 's/^version *= *"\(.*\)"/\1/p' extension.toml)"
+          if [ "$tag" != "$ver" ]; then
+            echo "::error::Tag '$tag' does not match extension.toml version '$ver'. Bump it and re-tag."
+            exit 1
+          fi
+
+      - name: Validate theme JSON
+        run: |
+          for f in themes/*.json; do
+            python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f" \
+              || { echo "::error file=$f::Invalid JSON"; exit 1; }
+            echo "ok: $f"
+          done
+
+      - name: Remind how to ship it
+        run: |
+          echo "::notice::Tag ${{ steps.v.outputs.tag }} verified. Zed's registry updates via PR to zed-industries/extensions — bump the slatewave submodule pointer there to publish this version."
